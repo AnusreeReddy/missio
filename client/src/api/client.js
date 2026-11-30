@@ -51,6 +51,10 @@ export const api = {
 
   checkIn: (payload) => request('/checkin', { method: 'POST', body: payload }),
   getCheckIn: (date) => request(`/checkin/${date}`),
+  logWater: (payload) => request('/health/water', { method: 'POST', body: payload }),
+  logFood: (payload) => request('/health/food', { method: 'POST', body: payload }),
+  setSteps: (date, stepCount) => request(`/health/steps/${date}`, { method: 'PUT', body: { stepCount } }),
+  getHealthSummary: (date) => request(`/health/summary/${date}`),
 
   planToday: () => request('/plan/today'),
   planForDate: (date) => request(`/plan/${date}`),
