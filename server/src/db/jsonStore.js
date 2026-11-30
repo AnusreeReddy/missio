@@ -1,15 +1,7 @@
 // jsonStore.js
 //
-// Minimal embedded document store used as the DEV/TEST driver behind the
-// repository layer (see server/src/repositories/*). It intentionally
-// exposes a tiny Mongo-ish surface (find/findOne/insert/updateOne/deleteOne)
-// so that swapping in real Mongoose models against MongoDB Atlas later is a
-// same-shaped change confined to server/src/repositories, not a rewrite of
-// services or routes.
-//
-// Persistence: a single JSON file on disk, read into memory on boot and
-// flushed (debounced) after each write. Good enough for single-instance dev
-// and for this sandbox; not a substitute for a real DB under concurrent load.
+// Minimal embedded document store used by the repository layer. Persistence is
+// a single JSON file on disk, read into memory on boot and flushed after writes.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +16,9 @@ const COLLECTIONS = [
   'users',
   'progress',
   'dailyCheckIns',
+  'waterEntries',
+  'foodEntries',
+  'dailySteps',
   'contentItems',
   'missions',
   'plans',
@@ -43,9 +38,8 @@ function loadState() {
     return initial;
   }
   try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    for (const c of COLLECTIONS) if (!parsed[c]) parsed[c] = [];
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'));
+    for (const c of COLLECTIONS) if (!Array.isArray(parsed[c])) parsed[c] = [];
     return parsed;
   } catch (err) {
     console.error('[jsonStore] failed to parse db.json, starting fresh:', err.message);
@@ -67,7 +61,6 @@ function scheduleFlush() {
 function matches(doc, query) {
   return Object.entries(query).every(([k, v]) => {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
-      // support simple operators: $gte, $lte, $in
       return Object.entries(v).every(([op, opVal]) => {
         if (op === '$gte') return doc[k] >= opVal;
         if (op === '$lte') return doc[k] <= opVal;
@@ -80,10 +73,7 @@ function matches(doc, query) {
 }
 
 export function collection(name) {
-  if (!COLLECTIONS.includes(name)) {
-    throw new Error(`[jsonStore] unknown collection: ${name}`);
-  }
-
+  if (!COLLECTIONS.includes(name)) throw new Error(`[jsonStore] unknown collection: ${name}`);
   return {
     find(query = {}) {
       return state[name].filter((doc) => matches(doc, query)).map((d) => ({ ...d }));
@@ -98,7 +88,6 @@ export function collection(name) {
     },
     insert(doc) {
       const record = { _id: doc._id || nanoid(12), createdAt: new Date().toISOString(), ...doc };
-      // ensure _id/createdAt from doc (if provided) aren't clobbered by defaults above
       record._id = doc._id || record._id;
       record.createdAt = doc.createdAt || record.createdAt;
       state[name].push(record);
@@ -124,7 +113,6 @@ export function collection(name) {
   };
 }
 
-// Test/dev helper: wipe everything.
 export function __resetAll() {
   for (const c of COLLECTIONS) state[c] = [];
   scheduleFlush();
