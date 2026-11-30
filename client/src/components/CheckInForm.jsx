@@ -3,7 +3,6 @@ import { api } from '../api/client.js';
 
 export default function CheckInForm({ date, existing, onSaved }) {
   const [sleepHours, setSleepHours] = useState(existing?.sleepHours ?? '');
-  const [waterLiters, setWaterLiters] = useState(existing?.waterLiters ?? '');
   const [energyLevel, setEnergyLevel] = useState(existing?.energyLevel ?? null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -14,7 +13,6 @@ export default function CheckInForm({ date, existing, onSaved }) {
       const checkIn = await api.checkIn({
         date,
         sleepHours: sleepHours === '' ? null : Number(sleepHours),
-        waterLiters: waterLiters === '' ? null : Number(waterLiters),
         energyLevel,
       });
       setSaved(true);
@@ -40,19 +38,6 @@ export default function CheckInForm({ date, existing, onSaved }) {
             value={sleepHours}
             onChange={(e) => setSleepHours(e.target.value)}
             placeholder="7"
-            style={{ width: '100%' }}
-          />
-        </label>
-        <label style={{ flex: '1 1 120px' }}>
-          <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginBottom: 4 }}>Water (L)</div>
-          <input
-            type="number"
-            min={0}
-            max={6}
-            step={0.25}
-            value={waterLiters}
-            onChange={(e) => setWaterLiters(e.target.value)}
-            placeholder="1.5"
             style={{ width: '100%' }}
           />
         </label>
