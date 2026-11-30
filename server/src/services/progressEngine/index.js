@@ -1,47 +1,35 @@
 import * as progressRepo from '../../repositories/progressRepo.js';
 import { topicsForDomain } from '../contentLibrary/index.js';
-
-// Curriculum order matters for a brand-new user (never-attempted topics come
-// first, in this order); once everything's been touched, rotation falls back
-// to least-recently-practiced.
-export const DSA_TOPIC_ORDER = [
-  'arrays',
-  'two-pointers',
-  'binary-search',
-  'sliding-window',
-  'hashing',
-  'linked-list',
-  'stacks',
-  'trees',
-  'graphs',
-  'dynamic-programming',
-  'backtracking',
-];
+import { getDomainConfig } from '../../config/domainRegistry.js';
 
 export function difficultyForTopic(userId, domain, topicId) {
   const state = progressRepo.getTopicState(userId, domain, topicId);
   return state?.lastDifficulty || 'easy';
 }
 
-// Pick the single best "focus topic" for today, in a given domain.
+// Pick the single best focus topic for today in a given mission domain.
 export function pickFocusTopic(userId, domain) {
+  const config = getDomainConfig(domain);
+  if (!config) return null;
+
   const available = topicsForDomain(domain);
-  const order = domain === 'dsa' ? DSA_TOPIC_ORDER.filter((t) => available.includes(t)) : available;
+  const curriculumOrder = config.curriculumOrder || [];
+  const orderedCurriculum = curriculumOrder.filter((topic) => available.includes(topic));
+  const order = [...orderedCurriculum, ...available.filter((topic) => !orderedCurriculum.includes(topic))];
   const stateByTopic = new Map(
     progressRepo.listForUserDomain(userId, domain).map((p) => [p.topicId, p])
   );
 
-  const neverAttempted = order.find((t) => !stateByTopic.has(t));
+  const neverAttempted = order.find((topic) => !stateByTopic.has(topic));
   if (neverAttempted) return neverAttempted;
 
-  // Least-recently-practiced among attempted topics.
-  let best = order[0];
+  let best = order[0] || null;
   let bestTime = Infinity;
   for (const topic of order) {
     const state = stateByTopic.get(topic);
-    const t = state?.lastCompletedAt ? new Date(state.lastCompletedAt).getTime() : 0;
-    if (t < bestTime) {
-      bestTime = t;
+    const completedAt = state?.lastCompletedAt ? new Date(state.lastCompletedAt).getTime() : 0;
+    if (completedAt < bestTime) {
+      bestTime = completedAt;
       best = topic;
     }
   }
