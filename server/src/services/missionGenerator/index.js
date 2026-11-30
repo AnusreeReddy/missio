@@ -1,17 +1,11 @@
 import * as contentLibrary from '../contentLibrary/index.js';
 import * as progressEngine from '../progressEngine/index.js';
 import { packageMissionWithAI } from '../../ai/client.js';
+import { getDomainConfig } from '../../config/domainRegistry.js';
 
 // ---- Stage 1: deterministic selection (no AI) -----------------------------
-//
-// Given a time budget, greedily fill it with candidate items for the user's
-// current focus topic/difficulty. Produces the Ideal item list; Minimum and
-// Rescue are then derived as slices of the same list (see plan §7).
 
 function greedyFill(candidates, timeBudgetMin) {
-  // Prefer a mix: put the topic's "primary" difficulty items first, but
-  // shuffle deterministically by estMinutes ascending so short items are used
-  // to round out the budget precisely.
   const sorted = [...candidates].sort((a, b) => a.estMinutes - b.estMinutes);
   const selected = [];
   let total = 0;
@@ -21,20 +15,25 @@ function greedyFill(candidates, timeBudgetMin) {
     total += item.estMinutes;
     if (total >= timeBudgetMin) break;
   }
-  if (selected.length === 0 && sorted.length > 0) selected.push(sorted[0]); // always give at least one item
+  if (selected.length === 0 && sorted.length > 0) selected.push(sorted[0]);
   return { selected, total };
 }
 
 export function selectCandidates(userId, domain, timeBudgetMin) {
+  if (!getDomainConfig(domain)) {
+    throw new Error(`Unsupported mission domain: ${domain}`);
+  }
+
   const topic = progressEngine.pickFocusTopic(userId, domain);
+  if (!topic) {
+    throw new Error(`No curated content topics available for mission domain: ${domain}`);
+  }
   const difficulty = progressEngine.difficultyForTopic(userId, domain, topic);
   const pool = contentLibrary.candidatesForTopic(domain, topic, difficulty);
 
   const idealBudget = Math.max(timeBudgetMin, 10);
   let { selected: idealItems, total: idealMinutes } = greedyFill(pool, idealBudget);
 
-  // Top up from other topics (same difficulty band) when the focus topic's pool
-  // can't fill most of the time budget, so missions aren't artificially tiny.
   if (idealMinutes < idealBudget * 0.8) {
     const band = contentLibrary.bandFor(difficulty);
     const chosen = new Set(idealItems.map((i) => i._id));
@@ -50,11 +49,8 @@ export function selectCandidates(userId, domain, timeBudgetMin) {
     }
   }
 
-  // Minimum: first ~40% of the ideal list, at least 1 item.
   const minCount = Math.max(1, Math.round(idealItems.length * 0.4));
   const minimumItems = idealItems.slice(0, minCount);
-
-  // Rescue: single highest-priority (shortest, so it always fits) item.
   const rescueItems = idealItems.slice(0, 1);
 
   return {
@@ -69,21 +65,13 @@ export function selectCandidates(userId, domain, timeBudgetMin) {
 // ---- Stage 2: packaging (AI-assisted, deterministic fallback) -------------
 
 function deterministicPackaging(domain, topic, items) {
-  const label = domain === 'dsa' ? 'DSA' : 'Workout';
-  const title = `${label}: ${titleCase(topic)}`;
+  const config = getDomainConfig(domain);
+  const title = `${config.missionLabel}: ${titleCase(topic)}`;
   const steps = items.map((item, idx) => ({
     itemIndex: idx,
-    instruction: deterministicInstruction(domain, item),
+    instruction: config.buildInstruction(item),
   }));
   return { title, steps };
-}
-
-function deterministicInstruction(domain, item) {
-  if (domain === 'dsa') {
-    return `Solve "${item.payload.title}" (${item.difficulty}). Aim for a working solution, then review the approach.`;
-  }
-  const p = item.payload;
-  return `${p.name}: ${p.sets} sets x ${p.reps} reps, rest ${p.restSec}s between sets.`;
 }
 
 function titleCase(s) {
@@ -91,9 +79,12 @@ function titleCase(s) {
 }
 
 export async function packageVariant(domain, topic, difficulty, items) {
+  const config = getDomainConfig(domain);
+  if (!config) throw new Error(`Unsupported mission domain: ${domain}`);
   if (items.length === 0) {
-    return { title: `${domain === 'dsa' ? 'DSA' : 'Workout'} mission`, steps: [] };
+    return { title: `${config.missionLabel} mission`, steps: [] };
   }
+
   const aiResult = await packageMissionWithAI({ domain, topic, difficulty, items });
   const packaging = aiResult || deterministicPackaging(domain, topic, items);
 
@@ -105,23 +96,14 @@ export async function packageVariant(domain, topic, difficulty, items) {
       return {
         contentItemId: item._id,
         order: s.itemIndex,
-        durationSec: estimateStepDurationSec(domain, item),
+        durationSec: config.estimateStepDurationSec(item),
         instruction: s.instruction,
-        label: item.payload?.title || item.payload?.name,
-        url: item.payload?.url || item.payload?.demoRef || null,
+        label: config.itemLabel(item),
+        url: config.itemUrl(item),
         completedAt: null,
       };
     }),
   };
-}
-
-function estimateStepDurationSec(domain, item) {
-  if (domain === 'dsa') return item.estMinutes * 60;
-  // fitness: sets * (a few seconds per rep + restSec) as a rough timer seed
-  const p = item.payload;
-  const workSec = (p.sets || 1) * ((p.reps || 1) * 3);
-  const restSec = (p.sets || 1) * (p.restSec || 0);
-  return workSec + restSec;
 }
 
 // ---- Full mission-candidate generation (all 3 variants, packaged) ---------
