@@ -11,7 +11,7 @@ export function createUser({ email, passwordHash }) {
   return Users.insert({
     email,
     passwordHash,
-    goals: [], // [{ category: 'dsa'|'fitness', level, dailyTimeBudgetMin }]
+    goals: [], // Mission-capable goals are validated against the domain registry in routes.
     preferences: { wakeTime: null, reminderOptIn: false },
   });
 }
