@@ -90,6 +90,24 @@ await page.waitForTimeout(350);
 await must((await page.locator('text=300 ml').count()) > 0, 'water entry total not shown');
 ok('water logged as a separate event');
 
+// Exercise the food and daily-step endpoints and verify the derived summary.
+const healthHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+const foodResponse = await fetch(`${BASE}/api/health/food`, {
+  method: 'POST', headers: healthHeaders,
+  body: JSON.stringify({ date: new Date().toISOString().slice(0, 10), mealType: 'lunch', description: 'Rice and dal' }),
+});
+await must(foodResponse.status === 201, 'food log request failed');
+const stepsResponse = await fetch(`${BASE}/api/health/steps/${new Date().toISOString().slice(0, 10)}`, {
+  method: 'PUT', headers: healthHeaders, body: JSON.stringify({ stepCount: 4200 }),
+});
+await must(stepsResponse.ok, 'daily steps update failed');
+const summary = await (await fetch(`${BASE}/api/health/summary/${new Date().toISOString().slice(0, 10)}`, { headers: healthHeaders })).json();
+await must(summary.totalWaterMl >= 300, 'water total was not derived');
+await must(summary.foodEntries.some((entry) => entry.description === 'Rice and dal'), 'food entry missing from summary');
+await must(summary.stepCount === 4200, 'step count missing from summary');
+await must(summary.healthInsights.length === 1, 'expected low logged-water insight');
+ok('food, steps, and derived health summary verified');
+
 // adaptive planning: plan for tomorrow via API using token from localStorage
 const token = await page.evaluate(() => localStorage.getItem('missio_token'));
 const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
