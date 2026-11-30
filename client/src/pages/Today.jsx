@@ -4,6 +4,7 @@ import { api } from '../api/client.js';
 import { useAuth } from '../hooks/useAuth.jsx';
 import MissionCard from '../components/MissionCard.jsx';
 import CheckInForm from '../components/CheckInForm.jsx';
+import HealthLogPanel from '../components/HealthLogPanel.jsx';
 
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
@@ -16,14 +17,16 @@ export default function Today() {
   const [loading, setLoading] = useState(true);
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [checkIn, setCheckIn] = useState(null);
+  const [healthSummary, setHealthSummary] = useState(null);
   const date = todayStr();
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [p, c] = await Promise.all([api.planToday(), api.getCheckIn(date).catch(() => null)]);
+      const [p, c, h] = await Promise.all([api.planToday(), api.getCheckIn(date).catch(() => null), api.getHealthSummary(date)]);
       setPlan(p);
       setCheckIn(c);
+      setHealthSummary(h);
     } catch (err) {
       setError(err.message || 'Could not load today\u2019s plan.');
     } finally {
@@ -99,13 +102,15 @@ export default function Today() {
         )}
       </div>
 
-      <div style={{ marginTop: 32 }}>
+      <HealthLogPanel date={date} summary={healthSummary} onRefresh={async () => setHealthSummary(await api.getHealthSummary(date))} />
+
+      <div style={{ marginTop: 24 }}>
         {!checkInOpen ? (
           <button type="button" className="btn-ghost" style={{ width: '100%', padding: '12px 16px', fontSize: 13.5 }} onClick={() => setCheckInOpen(true)}>
             {checkIn ? 'Update today\u2019s check-in' : 'How did you sleep? Quick check-in \u2192'}
           </button>
         ) : (
-          <CheckInForm date={date} existing={checkIn} onSaved={(c) => { setCheckIn(c); setCheckInOpen(false); }} />
+          <CheckInForm date={date} existing={checkIn} onSaved={async (c) => { setCheckIn(c); setCheckInOpen(false); setHealthSummary(await api.getHealthSummary(date)); }} />
         )}
       </div>
     </div>
