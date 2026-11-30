@@ -1,28 +1,32 @@
-// Narrow AI client: the model's ONLY job is to phrase a mission title and
-// per-step instructions, and (for multi-subject days) balance which already-
-// selected content items to emphasize. It never chooses which DSA problem or
-// exercise exists — that's decided deterministically in missionGenerator
-// Stage 1 before this is ever called. See plan §7.
+// The model only phrases a mission title and per-step instructions for
+// content items already selected by the deterministic mission generator.
+// It must never create or substitute problems, exercises, or other activities.
 //
-// If ANTHROPIC_API_KEY isn't set (e.g. in this sandbox), callers fall back
-// to a deterministic template — the app must never show an AI failure state.
+// If ANTHROPIC_API_KEY is unavailable or the response is invalid, callers use
+// deterministic domain adapters instead.
 
 const MODEL = 'claude-sonnet-4-6';
 
 export async function packageMissionWithAI({ domain, topic, difficulty, items }) {
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return null; // caller falls back to deterministic template
+  if (!apiKey) return null;
 
-  const systemPrompt = `You package a fitness/study mission into a short, motivating title and per-step instructions.
+  const systemPrompt = `You package an existing ${domain} mission into a concise, motivating title and per-step instructions.
 Respond with STRICT JSON only, matching exactly this shape, no prose, no markdown fences:
 {"title": string, "steps": [{"itemIndex": number, "instruction": string}]}
 Rules:
-- "itemIndex" must reference the given items array by position (0-based) and every item must appear exactly once.
-- Do not invent items, problems, or exercises that are not in the provided list.
-- Keep "instruction" under 25 words, plain and encouraging, in the second person.`;
+- "itemIndex" must reference the provided items array by position (0-based).
+- Every provided item must appear exactly once; do not omit, duplicate, reorder by inventing, or add items.
+- Do not invent activities, tasks, problems, exercises, facts, URLs, or completion requirements.
+- Preserve the meaning and safety-relevant details of each supplied item.
+- Keep each instruction under 25 words, plain and encouraging, in the second person.`;
 
   const userPrompt = `Domain: ${domain}\nTopic: ${topic}\nDifficulty: ${difficulty}\nItems: ${JSON.stringify(
-    items.map((it, idx) => ({ idx, label: it.payload?.title || it.payload?.name, meta: it.payload }))
+    items.map((item, idx) => ({
+      idx,
+      label: item.payload?.title || item.payload?.name || item.payload?.label,
+      meta: item.payload,
+    }))
   )}`;
 
   try {
@@ -42,9 +46,9 @@ Rules:
     });
     if (!res.ok) return null;
     const data = await res.json();
-    const text = (data.content || []).find((c) => c.type === 'text')?.text;
-    if (!text) return null;
-    const parsed = JSON.parse(text.trim());
+    const responseText = (data.content || []).find((content) => content.type === 'text')?.text;
+    if (!responseText) return null;
+    const parsed = JSON.parse(responseText.trim());
     if (!validatePackaging(parsed, items.length)) return null;
     return parsed;
   } catch (err) {
@@ -56,11 +60,12 @@ Rules:
 function validatePackaging(parsed, itemCount) {
   if (!parsed || typeof parsed.title !== 'string' || !Array.isArray(parsed.steps)) return false;
   if (parsed.steps.length !== itemCount) return false;
+
   const seen = new Set();
-  for (const s of parsed.steps) {
-    if (typeof s.itemIndex !== 'number' || typeof s.instruction !== 'string') return false;
-    if (s.itemIndex < 0 || s.itemIndex >= itemCount) return false;
-    seen.add(s.itemIndex);
+  for (const step of parsed.steps) {
+    if (!Number.isInteger(step.itemIndex) || typeof step.instruction !== 'string') return false;
+    if (step.itemIndex < 0 || step.itemIndex >= itemCount || seen.has(step.itemIndex)) return false;
+    seen.add(step.itemIndex);
   }
   return seen.size === itemCount;
 }
