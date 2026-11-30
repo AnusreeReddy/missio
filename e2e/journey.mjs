@@ -75,24 +75,31 @@ await page.waitForSelector('text=Arrays');
 ok('Progress shows completed topic (Arrays)');
 await page.click('text=← Today');
 
-// check-in low sleep + low water
+// Save sleep and energy separately from quick health logs.
 await page.click('text=Quick check-in');
 await page.fill('input[placeholder="7"]', '4');
-await page.fill('input[placeholder="1.5"]', '0.3');
 await page.click('button:has-text("2")');
 await page.click('text=Save check-in');
 await page.waitForSelector('text=Update today');
-ok('check-in saved');
+ok('sleep and energy check-in saved');
+
+// Log water through the dedicated health log flow.
+await page.fill('input[aria-label="Water amount in milliliters"]', '300');
+await page.click('button:has-text("+ Water")');
+await page.waitForTimeout(350);
+await must((await page.locator('text=300 ml').count()) > 0, 'water entry total not shown');
+ok('water logged as a separate event');
 
 // adaptive planning: plan for tomorrow via API using token from localStorage
 const token = await page.evaluate(() => localStorage.getItem('missio_token'));
 const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 const plan = await (await fetch(`${BASE}/api/plan/${tomorrow}`, { headers: { Authorization: `Bearer ${token}` } })).json();
 const variants = plan.missions.map((m) => `${m.domain}:${m.variant}`);
-await must(plan.missions.some((m) => m.domain === 'health'), 'hydration nudge missing');
+await must(!plan.missions.some((m) => m.domain === 'health'), 'health logging must not create an executable hydration mission');
+await must(Array.isArray(plan.healthInsights), 'plan should expose healthInsights separately from missions');
 await must(plan.missions.filter((m) => m.domain !== 'health').every((m) => m.variant === 'minimum'), 'expected minimum variants ' + variants);
 await must(plan.missions.find((m) => m.domain === 'dsa').topic !== 'arrays', 'topic should rotate off arrays');
-ok('adaptive plan: ' + variants.join(', ') + ' (topic rotated to ' + plan.missions.find((m) => m.domain === 'dsa').topic + ')');
+ok('adaptive plan has no hydration mission: ' + variants.join(', ') + ' (topic rotated to ' + plan.missions.find((m) => m.domain === 'dsa').topic + ')');
 
 // logout/login
 await page.click('text=Log out');
